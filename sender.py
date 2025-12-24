@@ -1,7 +1,12 @@
 import os
 import json
 import base64
+import mimetypes
+
 from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
+from email.mime.base import MIMEBase
+from email import encoders
 
 from google.oauth2.credentials import Credentials
 from google.auth.transport.requests import Request
@@ -40,18 +45,42 @@ def load_companies(file_path):
         return json.load(f)
 
 
-def create_message(sender, to_email, subject, body):
-    message = MIMEText(body)
+def create_message_with_attachment(sender, to_email, subject, body, attachment_path=None):
+    message = MIMEMultipart()
     message["to"] = to_email
     message["from"] = sender
     message["subject"] = subject
 
-    raw = base64.urlsafe_b64encode(message.as_bytes()).decode()
-    return {"raw": raw}
+    # email text body
+    message.attach(MIMEText(body, "plain"))
+
+    if attachment_path and os.path.exists(attachment_path):
+        content_type, encoding = mimetypes.guess_type(attachment_path)
+        if content_type is None or encoding is not None:
+            content_type = "application/octet-stream"
+
+        main_type, sub_type = content_type.split("/", 1)
+
+        with open(attachment_path, "rb") as f:
+            attachment = MIMEBase(main_type, sub_type)
+            attachment.set_payload(f.read())
+            encoders.encode_base64(attachment)
+
+        filename = os.path.basename(attachment_path)
+        attachment.add_header("Content-Disposition", "attachment", filename=filename)
+        message.attach(attachment)
+    else:
+        if attachment_path:
+            print(f"⚠️ Attachment not found: {attachment_path} (skipping)")
+
+    raw_message = base64.urlsafe_b64encode(message.as_bytes()).decode()
+    return {"raw": raw_message}
 
 
-def send_email(service, sender, to_email, subject, body):
-    message = create_message(sender, to_email, subject, body)
+def send_email(service, sender, to_email, subject, body, attachment_path=None):
+    message = create_message_with_attachment(
+        sender, to_email, subject, body, attachment_path
+    )
     service.users().messages().send(userId="me", body=message).execute()
 
 
@@ -61,19 +90,22 @@ def main():
     companies = load_companies("companies.json")
     service = get_gmail_service()
 
+    attachment_path = "/Users/divyanshubhaskar/Desktop/mail-sender/companies.json"   # <-- put your resume file name here
+
     for cid, details in companies.items():
         name = details["name"]
         email = details["mail"]
 
         personalized = MAIL_TEMPLATE.format(name=name)
 
-        print(f"Sending to {name} <{email}> ...")
+        print(f"Sending to {name} <{email}> with attachment ...")
         send_email(
             service,
             sender_email,
             email,
             "Greetings from Python Automation",
             personalized,
+            attachment_path=attachment_path,
         )
 
     print("All emails sent successfully.")
